@@ -12,6 +12,7 @@
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
@@ -118,6 +119,13 @@ function verifyOutput(): string[] {
   }
   if (!files.some((f) => f === 'src/main.js')) problems.push('game/src/main.js is missing');
   if (!files.some((f) => f === 'src/world.js')) problems.push('game/src/world.js is missing');
+  // A game source file that is empty ships nothing: every text file must
+  // hold at least one line of code.
+  for (const file of files) {
+    if (/\.(html|js|mjs|css)$/.test(file) && statSync(join(gameDir, file)).size === 0) {
+      problems.push(`${file} is empty`);
+    }
+  }
 
   // The screenshots: 3 or 4 real renders, each a PNG or JPEG inside the caps,
   // long side at most 1280 px and short side at least 480 px.
@@ -127,6 +135,14 @@ function verifyOutput(): string[] {
       .filter((name) => !name.startsWith('.') && statSync(join(shotsDir, name)).isFile())
       .sort();
     if (shots.length < 3 || shots.length > 4) problems.push(`screenshots/ holds ${shots.length} images (need 3 or 4)`);
+    // Four copies of one frame are not four screenshots: every image must
+    // differ from every other, compared by content hash.
+    const seen = new Map<string, string>();
+    for (const name of shots) {
+      const hash = createHash('sha256').update(readFileSync(join(shotsDir, name))).digest('hex');
+      if (seen.has(hash)) problems.push(`screenshots/${name} is byte-identical to screenshots/${seen.get(hash)}`);
+      else seen.set(hash, name);
+    }
     for (const name of shots) {
       const path = join(shotsDir, name);
       const bytes = statSync(path).size;
